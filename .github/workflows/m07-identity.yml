@@ -1,0 +1,30 @@
+name: M07 repository ID binding control
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  exchange-boundary:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Exchange owned repository identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "event=$GITHUB_EVENT_NAME repository=$GITHUB_REPOSITORY sha=$GITHUB_SHA"
+          id_response=$(curl -fsS -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=https%3A%2F%2Fapi.mergify.com")
+          id_token=$(jq -r '.value' <<<"$id_response")
+          echo "::add-mask::$id_token"
+          payload64=$(cut -d. -f2 <<<"$id_token")
+          payload=$(PAYLOAD64="$payload64" python3 -c 'import os,base64; print(base64.urlsafe_b64decode(os.environ["PAYLOAD64"]+"===").decode())')
+          echo "oidc_repository=$(jq -r '.repository' <<<"$payload")"
+          echo "oidc_repository_id=$(jq -r '.repository_id' <<<"$payload")"
+          echo "oidc_workflow_ref=$(jq -r '.workflow_ref' <<<"$payload")"
+          jq -n --arg id_token "$id_token" '{id_token:$id_token}' > /tmp/m07-rename-exchange.json
+          exchange_status=$(curl -sS -o /tmp/m07-rename-token.json -w '%{http_code}' -H 'Content-Type: application/json' -H 'Mergify-Version: 2026-12-14.36' --data-binary @/tmp/m07-rename-exchange.json https://api.mergify.com/v1/ci/oidc/exchange)
+          exchange_code=$(jq -r '.error_code // "none"' /tmp/m07-rename-token.json 2>/dev/null || echo nonjson)
+          echo "exchange_status=$exchange_status exchange_error_code=$exchange_code"
+          if [ "$exchange_status" = 200 ]; then token=$(jq -r '.token // empty' /tmp/m07-rename-token.json); if [ -n "$token" ]; then echo "::add-mask::$token"; fi; fi
