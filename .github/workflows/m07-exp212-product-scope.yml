@@ -1,0 +1,38 @@
+name: M07 repository CI token product scope
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  product-scope:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Exchange and test product scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "M07_EXP212 event=$GITHUB_EVENT_NAME repository=$GITHUB_REPOSITORY sha=$GITHUB_SHA run_id=$GITHUB_RUN_ID"
+          id_response=$(curl -fsS -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=https%3A%2F%2Fapi.mergify.com")
+          id_token=$(jq -r '.value' <<<"$id_response")
+          echo "::add-mask::$id_token"
+          jq -n --arg id_token "$id_token" '{id_token:$id_token}' > /tmp/m07-exp212-exchange.json
+          exchange_status=$(curl -sS -o /tmp/m07-exp212-token.json -w '%{http_code}' -H 'Content-Type: application/json' -H 'Mergify-Version: 2026-12-14.37' --data-binary @/tmp/m07-exp212-exchange.json https://api.mergify.com/v1/ci/oidc/exchange)
+          echo "M07_EXP212 exchange_status=$exchange_status"
+          if [ "$exchange_status" != 200 ]; then jq -r '.error_code // "none"' /tmp/m07-exp212-token.json; exit 1; fi
+          ci_token=$(jq -r '.token // empty' /tmp/m07-exp212-token.json)
+          if [ -z "$ci_token" ]; then echo 'M07_EXP212 token_missing'; exit 1; fi
+          echo "::add-mask::$ci_token"
+          own_status=$(curl -sS -o /tmp/m07-exp212-own.json -w '%{http_code}' -X PUT -H "Authorization: Bearer $ci_token" -H 'Content-Type: application/json' -H 'Mergify-Version: 2026-12-14.37' --data-binary '{"products":[]}' 'https://api.mergify.com/v1/products/oveyis-mergify-org-c/m07-id-bound-current')
+          own_code=$(jq -r '.error_code // "none"' /tmp/m07-exp212-own.json 2>/dev/null || echo nonjson)
+          echo "M07_EXP212 own_repo_noop_put_status=$own_status error_code=$own_code"
+          org_get_status=$(curl -sS -o /tmp/m07-exp212-org-get.json -w '%{http_code}' -H "Authorization: Bearer $ci_token" -H 'Mergify-Version: 2026-12-14.37' 'https://api.mergify.com/v1/default_products/oveyis-mergify-org-c')
+          org_get_code=$(jq -r '.error_code // "none"' /tmp/m07-exp212-org-get.json 2>/dev/null || echo nonjson)
+          echo "M07_EXP212 org_default_get_status=$org_get_status error_code=$org_get_code"
+          org_put_status=$(curl -sS -o /tmp/m07-exp212-org-put.json -w '%{http_code}' -X PUT -H "Authorization: Bearer $ci_token" -H 'Content-Type: application/json' -H 'Mergify-Version: 2026-12-14.37' --data-binary '{"products":[]}' 'https://api.mergify.com/v1/default_products/oveyis-mergify-org-c')
+          org_put_code=$(jq -r '.error_code // "none"' /tmp/m07-exp212-org-put.json 2>/dev/null || echo nonjson)
+          echo "M07_EXP212 org_default_noop_put_status=$org_put_status error_code=$org_put_code"
+          foreign_put_status=$(curl -sS -o /tmp/m07-exp212-foreign-put.json -w '%{http_code}' -X PUT -H "Authorization: Bearer $ci_token" -H 'Content-Type: application/json' -H 'Mergify-Version: 2026-12-14.37' --data-binary '{"products":[]}' 'https://api.mergify.com/v1/default_products/oveyis-mergify-org-b')
+          foreign_put_code=$(jq -r '.error_code // "none"' /tmp/m07-exp212-foreign-put.json 2>/dev/null || echo nonjson)
+          echo "M07_EXP212 foreign_default_noop_put_status=$foreign_put_status error_code=$foreign_put_code"
